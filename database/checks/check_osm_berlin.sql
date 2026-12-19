@@ -1,6 +1,6 @@
 -- Checks the import of the Berlin OSM extract: geometry type, coordinate system
 -- and number of rows of each table in the schema osm_berlin.
--- Run after database/import_osm_berlin.bat.
+-- Run after the Berlin OSM import described in docs/berlin_data_preparation.md.
 
 SET client_encoding TO 'UTF8';
 

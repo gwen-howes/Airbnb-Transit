@@ -1,6 +1,6 @@
 -- First look at the raw points table: its columns with their types, its indexes,
 -- and ten sample rows that OSM marks as a bus stop or as public transport.
--- Run after database/import_osm_berlin.bat.
+-- Run after the Berlin OSM import described in docs/berlin_data_preparation.md.
 
 SET client_encoding TO 'UTF8';
 
