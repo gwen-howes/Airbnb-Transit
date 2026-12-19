@@ -22,5 +22,5 @@ SELECT 'stats_berlin.planning_areas' AS table_name, count(*) AS rows FROM stats_
 UNION ALL SELECT 'stats_berlin.population_t1', count(*) FROM stats_berlin.population_t1
 UNION ALL SELECT 'stats_amsterdam.buurten', count(*) FROM stats_amsterdam.buurten;
 
--- Three sample rows of the planning areas, without the geometry.
-SELECT * FROM stats_berlin.planning_areas LIMIT 3;
+-- One sample row of the planning areas (the one with the smallest id), without the geometry.
+SELECT plr_id, plr_name, bzr_name, bez FROM stats_berlin.planning_areas WHERE plr_id = (SELECT min(plr_id) FROM stats_berlin.planning_areas);
