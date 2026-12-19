@@ -8,7 +8,7 @@ This document follows the Amsterdam data from a raw OpenStreetMap (OSM) extract 
 | Database | PostgreSQL 19.0 with PostGIS 3.7.0, database `SDB2627` |
 | Raw tables | Schema `osm_amsterdam`, five tables in EPSG:4326 (longitude and latitude in degrees) |
 | Clean table | `amsterdam.transit_stops`, 2,907 stops in EPSG:28992 (metres) |
-| Scripts | The `ogr2ogr` import command in Section 1, `database/preprocess_amsterdam_stops.sql`, and the checks in `database/checks/` whose names contain `amsterdam` |
+| Scripts | The `ogr2ogr` import command in Section 1 with the settings file `database/osmconf_transit.ini`, `database/preprocess_amsterdam_stops.sql`, and the checks listed in Section 6 |
 
 ## 1. Getting the raw data
 
@@ -16,9 +16,9 @@ Geofabrik offers no extract for Amsterdam alone. The smallest file that contains
 
 We first create the schema `osm_amsterdam` in pgAdmin's Query Tool with `CREATE SCHEMA IF NOT EXISTS osm_amsterdam;`. Then we run the same `ogr2ogr` command as for Berlin, with only the input file and the schema changed:
 
-    ogr2ogr -f PostgreSQL PG:"host=localhost port=5432 dbname=SDB2627 user=postgres" data\noord-holland-261218.osm.pbf -lco SCHEMA=osm_amsterdam -lco GEOMETRY_NAME=geom -lco SPATIAL_INDEX=GIST -lco OVERWRITE=YES -progress
+    ogr2ogr --config OSM_CONFIG_FILE database\osmconf_transit.ini -f PostgreSQL PG:"host=localhost port=5432 dbname=SDB2627 user=postgres" data\noord-holland-261218.osm.pbf -lco SCHEMA=osm_amsterdam -lco GEOMETRY_NAME=geom -lco SPATIAL_INDEX=GIST -lco OVERWRITE=YES -progress
 
-The meaning of each option is explained in Section 1 of the Berlin document. On our machine, the import took 3 minutes and 22 seconds, measured with the clock before and after the command.
+The meaning of each option, including the settings file `database/osmconf_transit.ini`, is explained in Section 1 of the Berlin document. On our machine, the import took 3 minutes and 17 seconds, measured with the clock before and after the command.
 
 GDAL printed the warning "Non closed ring detected" nine times. It means that nine polygons in the file have an outline that does not end where it starts, and GDAL closes such rings by default. The Berlin import showed no such warning. These polygons are most likely areas that cross the edge of the extract and were cut when Geofabrik made the file. Section 3 checks that the Amsterdam boundary is not one of them.
 
@@ -38,13 +38,13 @@ For Berlin we use EPSG:25833 (ETRS89 / UTM zone 33N), which measures in metres a
 
 ## 3. Finding the Amsterdam boundary
 
-Amsterdam is a municipality (*gemeente* in Dutch), and OSM stores Dutch municipal borders at `admin_level=8`. `database/checks/explore_amsterdam_boundary.sql` searches the raw polygons for an administrative boundary at this level with the name Amsterdam. It measures the area on the curved surface of the Earth and also tests the polygon with `ST_IsValid`, because of the warnings in Section 1.
+Amsterdam is a municipality (*gemeente* in Dutch), and OSM stores Dutch municipal borders at `admin_level=8`. `database/checks/explore_amsterdam_boundary.sql` searches the raw polygons for an administrative boundary at this level with the name Amsterdam. It measures the area after converting the polygon with `ST_Transform` to EPSG:28992, which measures in metres, and it also tests the polygon with `ST_IsValid`, because of the warnings in Section 1.
 
-It finds exactly one match: OSM relation 47811, a valid MultiPolygon covering 243.7 km². This agrees with the official area of the municipality, 243.65 km² ([Wikipedia](https://wikiwand.com/simple/Amsterdam)). Some sources still give 219.32 km², which is the area before the town of Weesp became part of Amsterdam on 24 March 2022 ([Wikipedia](https://en.wikipedia.org/wiki/Weesp)). The OSM boundary therefore includes Weesp. Relation 47811 serves as the city border from here on.
+It finds exactly one match: OSM relation 47811, a valid MultiPolygon covering 243.63 km². This agrees with the official area of the municipality, 243.65 km² ([Wikipedia](https://wikiwand.com/simple/Amsterdam)). Some sources still give 219.32 km², which is the area before the town of Weesp became part of Amsterdam on 24 March 2022 ([Wikipedia](https://en.wikipedia.org/wiki/Weesp)). The OSM boundary therefore includes Weesp. Relation 47811 serves as the city border from here on.
 
 ## 4. How the stops are tagged
 
-Because the extract covers the whole province, `database/checks/explore_amsterdam_stop_types.sql` counts tag combinations only for points inside relation 47811. It joins every point with the boundary through a `CROSS JOIN` and keeps the points for which `ST_Within` is true. Besides the three tags used for Berlin, it also looks at `amenity=ferry_terminal`, because Amsterdam has many ferries across the IJ, the river behind the central station.
+Because the extract covers the whole province, `database/checks/explore_amsterdam_stop_types.sql` counts tag combinations only for points inside relation 47811. It joins the points with the boundary in its `FROM` clause and keeps the points for which `ST_Within` is true. Besides the three tags used for Berlin, it also looks at `amenity=ferry_terminal`, because Amsterdam has many ferries across the IJ, the river behind the central station.
 
 The query found 20 combinations with 2,907 points in total. Three differences from Berlin stand out:
 
@@ -91,6 +91,6 @@ The limits listed in the Berlin document apply here as well: duplicate points fo
 You need the same software as for Berlin (see the Berlin document). Then follow these steps from the repository folder:
 
 1. **Download the extract** for Noord-Holland from [Geofabrik](https://download.geofabrik.de/europe/netherlands.html) into `data/`. If your file has a different name than `noord-holland-261218.osm.pbf`, use your file name in the import command in Section 1.
-2. **Import it** by creating the schema `osm_amsterdam` and running the `ogr2ogr` command from Section 1 in the OSGeo4W Shell.
+2. **Import it** by creating the schema `osm_amsterdam` and running the `ogr2ogr` command from Section 1 in the OSGeo4W Shell. The command needs the settings file `database/osmconf_transit.ini` from the repository.
 3. **Build the clean table** with `database/preprocess_amsterdam_stops.sql`, in pgAdmin's Query Tool or with psql. The last result shows the number of stops per mode.
-4. **Run the checks** in `database/checks/` whose names contain `amsterdam`. The check on unknown stops needs the clean table from step 3, and the other three only need the import from step 2.
+4. **Run the checks** `database/checks/check_osm_amsterdam.sql`, `explore_amsterdam_boundary.sql`, `explore_amsterdam_stop_types.sql` and `explore_amsterdam_unknown_stops.sql` to see the numbers from this document again. The check on unknown stops needs the clean table from step 3, and the other three only need the import from step 2.

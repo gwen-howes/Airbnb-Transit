@@ -12,50 +12,46 @@ DROP TABLE IF EXISTS berlin.planning_areas;
 
 -- Planning areas with population ---------------------------------------
 
-CREATE TABLE berlin.planning_areas AS
-WITH
-    -- Rows of sheet T1 that describe one planning area. The four code columns together
-    -- make the 8-digit planning area id, for example 01 10 01 01 becomes 01100101.
-    population AS (
-        SELECT field1 || field2 || field3 || lpad(field4, 2, '0') AS plr_id,
-               field5::integer                                     AS population
-        FROM stats_berlin.population_t1
-        WHERE field1 ~ '^[0-9]{2}$'
-          AND field2 ~ '^[0-9]{2}$'
-          AND field3 ~ '^[0-9]{2}$'
-          AND field4 ~ '^[0-9]{1,2}$'
-    )
-SELECT
-    lpad(a.plr_id::text, 8, '0')              AS plr_id,
-    a.plr_name,
-    a.bzr_name,
-    p.population,
-    a.geom::geometry(MultiPolygon, 25833)     AS geom
-FROM stats_berlin.planning_areas AS a
-JOIN population AS p ON p.plr_id = lpad(a.plr_id::text, 8, '0');
+CREATE TABLE berlin.planning_areas (
+    plr_id     varchar PRIMARY KEY,   -- 8-digit planning area id, for example 01100101
+    plr_name   varchar,
+    bzr_name   varchar,
+    population integer,
+    geom       geometry(MultiPolygon, 25833)
+);
 
-ALTER TABLE berlin.planning_areas ADD PRIMARY KEY (plr_id);
+-- Sheet T1 splits the id into four code columns (field1 to field4), with the population in field5.
+-- Joining the four codes gives the id. Title and total rows match no planning area and drop out.
+INSERT INTO berlin.planning_areas (plr_id, plr_name, bzr_name, population, geom)
+SELECT a.plr_id, a.plr_name, a.bzr_name,
+       CAST(t.field5 AS integer),           -- the sheet was imported as text
+       a.geom
+FROM stats_berlin.planning_areas AS a, stats_berlin.population_t1 AS t
+WHERE a.plr_id = t.field1 || t.field2 || t.field3 || t.field4;
+
 CREATE INDEX planning_areas_geom_idx ON berlin.planning_areas USING GIST (geom);
 ANALYZE berlin.planning_areas;
 
 -- Population per neighbourhood -----------------------------------------
 
+CREATE TABLE berlin.neighbourhood_population (
+    neighbourhood varchar PRIMARY KEY,
+    population    double precision        -- has decimals, because areas are split by surface
+);
+
 -- Each planning area adds the share of its population that matches the share
 -- of its area lying inside the neighbourhood.
-CREATE TABLE berlin.neighbourhood_population AS
-SELECT
-    n.neighbourhood,
-    round(sum(a.population * ST_Area(ST_Intersection(a.geom, n.geom)) / ST_Area(a.geom)))::integer AS population
-FROM berlin.neighbourhoods AS n
-JOIN berlin.planning_areas AS a ON ST_Intersects(a.geom, n.geom)
+INSERT INTO berlin.neighbourhood_population (neighbourhood, population)
+SELECT n.neighbourhood,
+       sum(a.population * ST_Area(ST_Intersection(a.geom, n.geom)) / ST_Area(a.geom))
+FROM berlin.neighbourhoods AS n, berlin.planning_areas AS a
+WHERE ST_Intersects(a.geom, n.geom)
 GROUP BY n.neighbourhood;
 
-ALTER TABLE berlin.neighbourhood_population ADD PRIMARY KEY (neighbourhood);
-
 -- Check: planning areas and total population, and how much of it reached the neighbourhoods.
-SELECT (SELECT count(*) FROM berlin.planning_areas)               AS planning_areas,
-       (SELECT sum(population) FROM berlin.planning_areas)        AS population_total,
-       (SELECT count(*) FROM berlin.neighbourhood_population)     AS neighbourhoods_with_population,
-       (SELECT sum(population) FROM berlin.neighbourhood_population) AS population_in_neighbourhoods,
-       (SELECT min(population) FROM berlin.neighbourhood_population) AS smallest_neighbourhood;
-       
+SELECT count(*) AS planning_areas, sum(population) AS population_total
+FROM berlin.planning_areas;
+SELECT count(*) AS neighbourhoods_with_population,
+       sum(population) AS population_in_neighbourhoods,
+       min(population) AS smallest_neighbourhood
+FROM berlin.neighbourhood_population;

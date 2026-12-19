@@ -1,12 +1,9 @@
 -- Builds the clean table berlin.transit_stops from the raw Berlin OSM points.
 -- It keeps only public transport stops inside the Berlin city boundary,
--- adds a mode column and stores the points in metres (EPSG:25833).
+-- gives each stop a mode and stores the points in metres (EPSG:25833).
+-- Run after the Berlin OSM import described in docs/berlin_data_preparation.md.
 
 SET client_encoding TO 'UTF8';
-
--- hstore lets PostgreSQL read the "key"=>"value" text in other_tags.
--- This line only installs it once and does nothing if it is already there.
-CREATE EXTENSION IF NOT EXISTS hstore;
 
 -- The schema "berlin" holds the clean Berlin tables.
 CREATE SCHEMA IF NOT EXISTS berlin;
@@ -14,45 +11,70 @@ CREATE SCHEMA IF NOT EXISTS berlin;
 -- Start from scratch each time the file is run.
 DROP TABLE IF EXISTS berlin.transit_stops;
 
-CREATE TABLE berlin.transit_stops AS
-WITH
-    -- The Berlin city boundary (OSM relation 62422, see docs/berlin_data_preparation.md).
-    city AS (
-        SELECT geom
-        FROM osm_berlin.multipolygons
-        WHERE osm_id = '62422'
-    ),
-    -- All points that are tagged as a public transport stop.
-    -- other_tags is read as hstore once and named "tags".
-    stops AS (
-        SELECT osm_id, name, highway, other_tags::hstore AS tags, geom
-        FROM osm_berlin.points
-        WHERE highway = 'bus_stop'
-           OR (other_tags::hstore) -> 'public_transport' IN ('stop_position', 'platform', 'station')
-           OR (other_tags::hstore) -> 'railway' IN ('station', 'halt', 'stop', 'tram_stop')
-    )
-SELECT
-    s.osm_id,
-    s.name,
-    -- The first matching rule decides the mode.
-    CASE
-        WHEN s.tags -> 'railway' = 'tram_stop' OR s.tags -> 'tram' = 'yes'                   THEN 'tram'
-        WHEN s.tags -> 'subway' = 'yes' OR s.tags -> 'station' = 'subway'                    THEN 'subway'
-        WHEN s.tags -> 'light_rail' = 'yes' OR s.tags -> 'station' = 'light_rail'            THEN 'light_rail'
-        WHEN s.tags -> 'train' = 'yes' OR s.tags -> 'railway' IN ('station', 'halt', 'stop') THEN 'train'
-        WHEN s.highway = 'bus_stop' OR s.tags -> 'bus' = 'yes'                               THEN 'bus'
-        WHEN s.tags -> 'ferry' = 'yes'                                                       THEN 'ferry'
-        ELSE 'unknown'
-    END AS mode,
-    -- Convert from GPS degrees (EPSG:4326) to metres (EPSG:25833).
-    ST_Transform(s.geom, 25833)::geometry(Point, 25833) AS geom
-FROM stops AS s
-CROSS JOIN city AS c
-WHERE ST_Within(s.geom, c.geom)                         -- keep only stops inside Berlin
-  AND COALESCE(s.tags -> 'usage', '') <> 'tourism';     -- drop tourist-only stops
+-- The table first holds the OSM tags that decide the mode.
+-- They are removed again once every stop has its mode.
+CREATE TABLE berlin.transit_stops (
+    osm_id           varchar PRIMARY KEY,   -- each OSM point appears once
+    name             varchar,
+    mode             varchar,
+    geom             geometry(Point, 25833),
+    highway          varchar,
+    public_transport varchar,
+    railway          varchar,
+    station          varchar,
+    bus              varchar,
+    tram             varchar,
+    subway           varchar,
+    light_rail       varchar,
+    train            varchar,
+    ferry            varchar
+);
 
--- Each OSM point appears once, so osm_id can be the primary key.
-ALTER TABLE berlin.transit_stops ADD PRIMARY KEY (osm_id);
+-- Copy every point that is tagged as a stop and lies inside Berlin.
+-- The boundary is OSM relation 62422 (see docs/berlin_data_preparation.md).
+INSERT INTO berlin.transit_stops
+    (osm_id, name, geom, highway, public_transport, railway, station,
+     bus, tram, subway, light_rail, train, ferry)
+SELECT p.osm_id, p.name,
+       ST_Transform(p.geom, 25833),          -- from GPS degrees (EPSG:4326) to metres
+       p.highway, p.public_transport, p.railway, p.station,
+       p.bus, p.tram, p.subway, p.light_rail, p.train, p.ferry
+FROM osm_berlin.points AS p, osm_berlin.multipolygons AS c
+WHERE c.osm_id = '62422'
+  AND ST_Within(p.geom, c.geom)              -- keep only points inside Berlin
+  AND (    p.highway = 'bus_stop'
+        OR p.public_transport IN ('stop_position', 'platform', 'station')
+        OR p.railway IN ('station', 'halt', 'stop', 'tram_stop'))
+  AND (p.usage IS NULL OR p.usage <> 'tourism');   -- drop tourist-only stops
+
+-- Give each stop a mode. The rules run from top to bottom, and each one
+-- only touches stops that have no mode yet, so the first matching rule wins.
+UPDATE berlin.transit_stops SET mode = 'tram'
+WHERE mode IS NULL AND (railway = 'tram_stop' OR tram = 'yes');
+
+UPDATE berlin.transit_stops SET mode = 'subway'
+WHERE mode IS NULL AND (subway = 'yes' OR station = 'subway');
+
+UPDATE berlin.transit_stops SET mode = 'light_rail'
+WHERE mode IS NULL AND (light_rail = 'yes' OR station = 'light_rail');
+
+UPDATE berlin.transit_stops SET mode = 'train'
+WHERE mode IS NULL AND (train = 'yes' OR railway IN ('station', 'halt', 'stop'));
+
+UPDATE berlin.transit_stops SET mode = 'bus'
+WHERE mode IS NULL AND (highway = 'bus_stop' OR bus = 'yes');
+
+UPDATE berlin.transit_stops SET mode = 'ferry'
+WHERE mode IS NULL AND ferry = 'yes';
+
+UPDATE berlin.transit_stops SET mode = 'unknown'
+WHERE mode IS NULL;
+
+-- The tag columns are no longer needed.
+ALTER TABLE berlin.transit_stops
+    DROP COLUMN highway, DROP COLUMN public_transport, DROP COLUMN railway,
+    DROP COLUMN station, DROP COLUMN bus, DROP COLUMN tram, DROP COLUMN subway,
+    DROP COLUMN light_rail, DROP COLUMN train, DROP COLUMN ferry;
 
 -- Spatial index (GiST, an R-tree in PostGIS) for fast distance queries later.
 CREATE INDEX transit_stops_geom_idx ON berlin.transit_stops USING GIST (geom);

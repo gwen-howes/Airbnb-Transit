@@ -8,7 +8,7 @@ This document follows the Berlin data from a raw OpenStreetMap (OSM) extract to 
 | Database | PostgreSQL 19.0 with PostGIS 3.7.0, database `SDB2627` |
 | Raw tables | Schema `osm_berlin`, five tables in EPSG:4326 (longitude and latitude in degrees) |
 | Clean table | `berlin.transit_stops`, 10,472 stops in EPSG:25833 (metres) |
-| Scripts | The `ogr2ogr` import command in Section 1, `database/preprocess_berlin_stops.sql`, and the checks in `database/checks/` |
+| Scripts | The `ogr2ogr` import command in Section 1 with the settings file `database/osmconf_transit.ini`, `database/preprocess_berlin_stops.sql`, and the checks in `database/checks/` |
 
 ## 1. Getting the raw data
 
@@ -16,9 +16,11 @@ The Berlin extract comes from [Geofabrik](https://download.geofabrik.de/europe/g
 
 We load the file into PostgreSQL with `ogr2ogr` (GDAL 3.13.3, run from the OSGeo4W Shell that ships with QGIS). First, we create the schema `osm_berlin` in pgAdmin's Query Tool with `CREATE SCHEMA IF NOT EXISTS osm_berlin;`. Then we run this command from the repository folder:
 
-    ogr2ogr -f PostgreSQL PG:"host=localhost port=5432 dbname=SDB2627 user=postgres" data\berlin-261210.osm.pbf -lco SCHEMA=osm_berlin -lco GEOMETRY_NAME=geom -lco SPATIAL_INDEX=GIST -lco OVERWRITE=YES -progress
+    ogr2ogr --config OSM_CONFIG_FILE database\osmconf_transit.ini -f PostgreSQL PG:"host=localhost port=5432 dbname=SDB2627 user=postgres" data\berlin-261210.osm.pbf -lco SCHEMA=osm_berlin -lco GEOMETRY_NAME=geom -lco SPATIAL_INDEX=GIST -lco OVERWRITE=YES -progress
 
-`-f PostgreSQL` and the `PG:` connection string tell GDAL to write into the database `SDB2627` on the local machine. The options that start with `-lco` are layer creation options. They put the tables into the schema `osm_berlin`, name the geometry column `geom`, build a GiST spatial index on it, and replace any existing table with the same name, so the command can safely be run again. `-progress` shows a progress bar while the file is read. GDAL's OSM driver splits the data into five tables, each with its geometry column and index. On our machine, the import took 1 minute and 39 seconds, measured with the clock before and after the command.
+`-f PostgreSQL` and the `PG:` connection string tell GDAL to write into the database `SDB2627` on the local machine. The options that start with `-lco` are layer creation options. They put the tables into the schema `osm_berlin`, name the geometry column `geom`, build a GiST spatial index on it, and replace any existing table with the same name, so the command can safely be run again. `-progress` shows a progress bar while the file is read. GDAL's OSM driver splits the data into five tables, each with its geometry column and index. On our machine, the import took 1 minute and 35 seconds, measured with the clock before and after the command.
+
+`--config OSM_CONFIG_FILE` points GDAL to our settings file, `database/osmconf_transit.ini`. OSM describes every object with tags such as `railway=tram_stop`. By default, GDAL gives only a few common tags a column of their own and packs all other tags into one text column. Our settings file is a copy of GDAL's default file, `osmconf.ini`, in which the list of point tags (line 40) also names the 11 tags that our stop rules use: `public_transport`, `railway`, `station`, `bus`, `tram`, `subway`, `light_rail`, `train`, `ferry`, `amenity` and `usage`. Each of them becomes a normal column, so the SQL can compare them directly.
 
 | Table | Geometry type | Rows |
 |---|---|---|
@@ -32,16 +34,9 @@ We load the file into PostgreSQL with `ogr2ogr` (GDAL 3.13.3, run from the OSGeo
 
 ## 2. A first look at the points table
 
-Public transport stops are points, so `osm_berlin.points` is where we start. `database/checks/explore_berlin_points.sql` shows its columns, its indexes and ten sample stops. Only a handful of OSM tags get a column of their own there, such as `name` and `highway`. Everything else is packed into a single text column, `other_tags`, as a list of `"key"=>"value"` pairs. Here is the full example from a real bus stop, Robert-Lück-Straße:
+Public transport stops are points, so `osm_berlin.points` is where we start. `database/checks/explore_berlin_points.sql` shows its 23 columns, its indexes and all points of one real bus stop, Robert-Lück-Straße. The tags from the settings file have their own columns, and every other tag stays in the text column `other_tags`, as a list of `"key"=>"value"` pairs such as `"bench"=>"no","bin"=>"yes","lit"=>"yes"`.
 
-    "bench"=>"no","bin"=>"yes","bus"=>"yes","lit"=>"yes","public_transport"=>"platform","shelter"=>"no","tactile_paving"=>"no"
-
-PostgreSQL's `hstore` extension reads exactly this format. So instead of searching through the text, we convert it with `other_tags::hstore` and ask for a single tag by name, for example `(other_tags::hstore) -> 'public_transport'`, which returns `platform` here.
-
-The first look also showed two problems that shape everything that follows:
-
-- **One stop, several points.** OSM often maps a stop twice: once as a `stop_position`, where the vehicle halts, and once as a `platform` or `bus_stop`, where people wait.
-- **The extract is a little too big.** Some stops carry a BVG name such as "Teltow, Zehlendorfer Straße". Teltow is a town just outside Berlin's southern border, so the extract reaches past the city and needs trimming.
+The example stop also shows a problem that shapes everything that follows. Robert-Lück-Straße appears as four points: two `platform` points tagged `highway=bus_stop`, where people wait, and two `stop_position` points, where the buses halt, one for each direction. OSM often maps a stop in this way, so one real stop can be several points in the table.
 
 ## 3. How OSM tags a stop
 
@@ -61,17 +56,17 @@ That leaves the duplicate problem from Section 2. We could merge the points of o
 
 ## 4. Finding the Berlin boundary
 
-To trim the extract, we need Berlin's border as a polygon. Berlin is a city and a federal state at the same time, so OSM stores its border as an administrative boundary at `admin_level=4`, the level used for German states. `database/checks/explore_berlin_boundary.sql` searches the raw polygons for it and measures its area.
+So that only stops inside Berlin are counted, we need Berlin's border as a polygon. Berlin is a city and a federal state at the same time, so OSM stores its border as an administrative boundary at `admin_level=4`, the level used for German states. `database/checks/explore_berlin_boundary.sql` searches the raw polygons for it and measures its area.
 
-It finds exactly one match: OSM relation 62422, a MultiPolygon covering 891.1 km². The area is measured after casting the geometry to `geography`, which makes PostGIS calculate on the curved surface of the Earth. That step matters because our coordinates are in degrees, not metres. The result agrees with Berlin's official size of roughly 891 km² ([Berlin Business Location Center](https://www.businesslocationcenter.de/en/business-location/berlin-at-a-glance/surface-area-of-berlin), citing the Berlin-Brandenburg Statistics Office), so relation 62422 serves as the city border from here on.
+It finds exactly one match: OSM relation 62422, a MultiPolygon covering 890.69 km². The area is measured after converting the polygon with `ST_Transform` to EPSG:25833, which measures in metres (see Section 5). That step matters because the raw coordinates are in degrees, which cannot be used to measure areas. The result agrees with Berlin's official size of roughly 891 km² ([Berlin Business Location Center](https://www.businesslocationcenter.de/en/business-location/berlin-at-a-glance/surface-area-of-berlin), citing the Berlin-Brandenburg Statistics Office), so relation 62422 serves as the city border from here on.
 
 ## 5. Building the clean stop table
 
-`database/preprocess_berlin_stops.sql` turns all of the above into one table, `berlin.transit_stops`, with just four columns: `osm_id`, `name`, `mode` and `geom`. It can be run as often as needed, since it drops and rebuilds the table each time.
+`database/preprocess_berlin_stops.sql` turns all of the above into one table, `berlin.transit_stops`. It can be run as often as needed, since it drops and rebuilds the table each time.
 
-A point makes it into the table if it is tagged `highway=bus_stop`, has `public_transport` set to `stop_position`, `platform` or `station`, or has `railway` set to `station`, `halt`, `stop` or `tram_stop`. It also has to lie inside the Berlin boundary from Section 4, which `ST_Within` checks.
+The script first creates the table with `CREATE TABLE`. Besides `osm_id`, `name`, `mode` and `geom`, the table at first also holds the tag columns that decide the mode. Then `INSERT INTO … SELECT` copies every point that is tagged `highway=bus_stop`, has `public_transport` set to `stop_position`, `platform` or `station`, or has `railway` set to `station`, `halt`, `stop` or `tram_stop`. The point also has to lie inside the Berlin boundary from Section 4, which `ST_Within` checks against relation 62422, joined in the same query.
 
-Each stop then gets a mode. The rules are checked from top to bottom, and the first one that matches wins:
+Each stop then gets a mode. The script runs one `UPDATE` statement per rule, from top to bottom. Each statement only changes stops whose mode is still empty (`mode IS NULL`), so the first rule that matches decides the mode:
 
 | Order | Rule | Mode |
 |---|---|---|
@@ -83,9 +78,9 @@ Each stop then gets a mode. The rules are checked from top to bottom, and the fi
 | 6 | `ferry=yes` | `ferry` |
 | 7 | none of the above | `unknown` |
 
-The order is deliberate. Berlin's S-Bahn stops are often tagged `train=yes` and `light_rail=yes` at the same time, so the light-rail rule has to come before the train rule.
+The order is deliberate. Berlin's S-Bahn stops are often tagged `train=yes` and `light_rail=yes` at the same time, so the light-rail rule has to come before the train rule. Once every stop has its mode, `ALTER TABLE` removes the tag columns again, so the finished table has just four columns: `osm_id`, `name`, `mode` and `geom`.
 
-Finally, the script converts every point from EPSG:4326 to EPSG:25833 (ETRS89 / UTM zone 33N). This system measures in metres and covers 12° to 18° East, which includes Berlin, so every distance we compute later comes out directly in metres. The table gets `osm_id` as its primary key and a GiST index on `geom`, which in PostGIS is an R-tree built on PostgreSQL's GiST framework. The index will speed up the nearest-stop queries we plan to run.
+While the points are copied, the script converts them from EPSG:4326 to EPSG:25833 (ETRS89 / UTM zone 33N). This system measures in metres and covers 12° to 18° East, which includes Berlin, so every distance we compute later comes out directly in metres. The table has `osm_id` as its primary key and a GiST index on `geom`, which in PostGIS is an R-tree built on PostgreSQL's GiST framework. The index will speed up the nearest-stop queries we plan to run.
 
 ## 6. Two surprises: ferries and tourist stops
 
@@ -121,7 +116,7 @@ The clean table `berlin.transit_stops` holds 10,472 stops:
 
 The table is ready for the next steps, but it has a few gaps that we know about:
 
-- **Duplicates stay in.** One real stop can still appear as several points, as explained in Section 3.
+- **Duplicates stay in.** One real stop can still appear as several points, as explained in Sections 2 and 3.
 - **One mode per stop.** A stop served by trams and buses gets only the first matching mode from the table in Section 5, which is `tram` in that case.
 - **Six stops have no mode.** Their tags do not say which vehicle stops there, so they remain `unknown`.
 - **Points only.** The table is built from OSM points. Stops drawn only as lines or areas are missing, such as some platforms. The S-Bahn platform at [Friedrichstraße](https://www.openstreetmap.org/relation/11762779), for example, is an area in OSM.
@@ -132,7 +127,7 @@ The table is ready for the next steps, but it has a few gaps that we know about:
 You need PostgreSQL with PostGIS, a database called `SDB2627` with the extension enabled (`CREATE EXTENSION postgis;`), and `ogr2ogr`, which comes with QGIS. Then follow these steps from the repository folder:
 
 1. **Download the extract** from [Geofabrik](https://download.geofabrik.de/europe/germany/berlin.html) into `data/`. If your file has a different name than `berlin-261210.osm.pbf`, use your file name in the import command in Section 1.
-2. **Import it** by creating the schema `osm_berlin` and running the `ogr2ogr` command from Section 1 in the OSGeo4W Shell. On macOS or Linux, run the same command in a normal terminal with GDAL installed, and write the file path with `/` instead of `\`.
+2. **Import it** by creating the schema `osm_berlin` and running the `ogr2ogr` command from Section 1 in the OSGeo4W Shell. The command needs the settings file `database/osmconf_transit.ini` from the repository. On macOS or Linux, run the same command in a normal terminal with GDAL installed, and write the file paths with `/` instead of `\`.
 3. **Build the clean table** with `database/preprocess_berlin_stops.sql`. In pgAdmin, open the Query Tool on `SDB2627`, load the file and press F5. The last result shows the number of stops per mode.
 4. **Run the checks** in `database/checks/` whenever you want to see the numbers from this document again. The two files on unknown stops need the clean table from step 3. All other checks only need the import from step 2.
 
@@ -141,4 +136,3 @@ If you prefer the command line, every SQL file also runs with psql, for example:
     psql -h localhost -U postgres -d SDB2627 -f database/preprocess_berlin_stops.sql
 
 psql and `ogr2ogr` both need the password of the PostgreSQL user `postgres`. You can set it once per command window with the `PGPASSWORD` variable, or store it in a [password file](https://www.postgresql.org/docs/current/libpq-pgpass.html) so that you never have to type it again.
-
