@@ -1,5 +1,5 @@
 -- Finds the Berlin city boundary among the raw OSM polygons and measures its area.
--- Run after database/import_osm_berlin.bat.
+-- Run after the Berlin OSM import described in docs/berlin_data_preparation.md.
 
 SET client_encoding TO 'UTF8';
 

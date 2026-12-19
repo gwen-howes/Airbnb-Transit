@@ -8,13 +8,17 @@ This document follows the Berlin data from a raw OpenStreetMap (OSM) extract to 
 | Database | PostgreSQL 19.0 with PostGIS 3.7.0, database `SDB2627` |
 | Raw tables | Schema `osm_berlin`, five tables in EPSG:4326 (longitude and latitude in degrees) |
 | Clean table | `berlin.transit_stops`, 10,472 stops in EPSG:25833 (metres) |
-| Scripts | `database/import_osm_berlin.bat` and `database/preprocess_berlin_stops.sql`, plus the checks in `database/checks/` |
+| Scripts | The `ogr2ogr` import command in Section 1, `database/preprocess_berlin_stops.sql`, and the checks in `database/checks/` |
 
 ## 1. Getting the raw data
 
 The Berlin extract comes from [Geofabrik](https://download.geofabrik.de/europe/germany/berlin.html). We downloaded it on 11 December 2026. We keep it in `data/`, which Git ignores, so the file never lands in the repository and every team member downloads their own copy.
 
-`database/import_osm_berlin.bat` loads the file into PostgreSQL with `ogr2ogr` (GDAL 3.13.3, run from the OSGeo4W Shell that ships with QGIS). The script first creates the schema `osm_berlin`, then lets GDAL's OSM driver split the data into five tables. Each table gets a geometry column called `geom` and a GiST spatial index on it. On our machine, the whole import took 40 seconds.
+We load the file into PostgreSQL with `ogr2ogr` (GDAL 3.13.3, run from the OSGeo4W Shell that ships with QGIS). First, we create the schema `osm_berlin` in pgAdmin's Query Tool with `CREATE SCHEMA IF NOT EXISTS osm_berlin;`. Then we run this command from the repository folder:
+
+    ogr2ogr -f PostgreSQL PG:"host=localhost port=5432 dbname=SDB2627 user=postgres" data\berlin-261210.osm.pbf -lco SCHEMA=osm_berlin -lco GEOMETRY_NAME=geom -lco SPATIAL_INDEX=GIST -lco OVERWRITE=YES -progress
+
+`-f PostgreSQL` and the `PG:` connection string tell GDAL to write into the database `SDB2627` on the local machine. The options that start with `-lco` are layer creation options. They put the tables into the schema `osm_berlin`, name the geometry column `geom`, build a GiST spatial index on it, and replace any existing table with the same name, so the command can safely be run again. `-progress` shows a progress bar while the file is read. GDAL's OSM driver splits the data into five tables, each with its geometry column and index. On our machine, the import took 1 minute and 39 seconds, measured with the clock before and after the command.
 
 | Table | Geometry type | Rows |
 |---|---|---|
@@ -127,8 +131,8 @@ The table is ready for the next steps, but it has a few gaps that we know about:
 
 You need PostgreSQL with PostGIS, a database called `SDB2627` with the extension enabled (`CREATE EXTENSION postgis;`), and `ogr2ogr`, which comes with QGIS. Then follow these steps from the repository folder:
 
-1. **Download the extract** from [Geofabrik](https://download.geofabrik.de/europe/germany/berlin.html) into `data/`. If your file has a different name than `berlin-261210.osm.pbf`, change the line starting with `set "PBF=` in `database/import_osm_berlin.bat` to match it.
-2. **Import it** by running `database\import_osm_berlin.bat` in the OSGeo4W Shell. The script is written for Windows. On macOS or Linux, run the `psql` and `ogr2ogr` commands from the script directly.
+1. **Download the extract** from [Geofabrik](https://download.geofabrik.de/europe/germany/berlin.html) into `data/`. If your file has a different name than `berlin-261210.osm.pbf`, use your file name in the import command in Section 1.
+2. **Import it** by creating the schema `osm_berlin` and running the `ogr2ogr` command from Section 1 in the OSGeo4W Shell. On macOS or Linux, run the same command in a normal terminal with GDAL installed, and write the file path with `/` instead of `\`.
 3. **Build the clean table** with `database/preprocess_berlin_stops.sql`. In pgAdmin, open the Query Tool on `SDB2627`, load the file and press F5. The last result shows the number of stops per mode.
 4. **Run the checks** in `database/checks/` whenever you want to see the numbers from this document again. The two files on unknown stops need the clean table from step 3. All other checks only need the import from step 2.
 
@@ -136,5 +140,5 @@ If you prefer the command line, every SQL file also runs with psql, for example:
 
     psql -h localhost -U postgres -d SDB2627 -f database/preprocess_berlin_stops.sql
 
-psql and the import script both need the password of the PostgreSQL user `postgres`. You can set it once per command window with the `PGPASSWORD` variable, or store it in a [password file](https://www.postgresql.org/docs/current/libpq-pgpass.html) so that you never have to type it again.
+psql and `ogr2ogr` both need the password of the PostgreSQL user `postgres`. You can set it once per command window with the `PGPASSWORD` variable, or store it in a [password file](https://www.postgresql.org/docs/current/libpq-pgpass.html) so that you never have to type it again.
 

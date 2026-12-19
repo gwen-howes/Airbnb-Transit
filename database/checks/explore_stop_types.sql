@@ -1,6 +1,6 @@
 -- Counts how public transport stops are tagged in the raw Berlin OSM points,
 -- so that we can decide which tag combinations count as a stop.
--- Run after database/import_osm_berlin.bat.
+-- Run after the Berlin OSM import described in docs/berlin_data_preparation.md.
 
 -- Write the output as UTF-8, so that letters such as ß show correctly.
 SET client_encoding TO 'UTF8';
