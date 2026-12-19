@@ -1,4 +1,4 @@
--- First look at the raw points table: its columns with their types, its indexes,
+-- First look at the raw Berlin points table: its columns with their types, its indexes,
 -- and ten sample rows that OSM marks as a bus stop or as public transport.
 -- Run after the Berlin OSM import described in docs/berlin_data_preparation.md.
 

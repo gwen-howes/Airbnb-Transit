@@ -1,4 +1,4 @@
--- Groups all stops whose mode could not be worked out by four of their OSM tags.
+-- Groups all Berlin stops whose mode could not be worked out by four of their OSM tags.
 -- Run after database/preprocess_berlin_stops.sql.
 
 SET client_encoding TO 'UTF8';

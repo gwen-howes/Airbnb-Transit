@@ -32,7 +32,7 @@ We load the file into PostgreSQL with `ogr2ogr` (GDAL 3.13.3, run from the OSGeo
 
 ## 2. A first look at the points table
 
-Public transport stops are points, so `osm_berlin.points` is where we start. `database/checks/explore_points.sql` shows its columns, its indexes and ten sample stops. Only a handful of OSM tags get a column of their own there, such as `name` and `highway`. Everything else is packed into a single text column, `other_tags`, as a list of `"key"=>"value"` pairs. Here is the full example from a real bus stop, Robert-Lück-Straße:
+Public transport stops are points, so `osm_berlin.points` is where we start. `database/checks/explore_berlin_points.sql` shows its columns, its indexes and ten sample stops. Only a handful of OSM tags get a column of their own there, such as `name` and `highway`. Everything else is packed into a single text column, `other_tags`, as a list of `"key"=>"value"` pairs. Here is the full example from a real bus stop, Robert-Lück-Straße:
 
     "bench"=>"no","bin"=>"yes","bus"=>"yes","lit"=>"yes","public_transport"=>"platform","shelter"=>"no","tactile_paving"=>"no"
 
@@ -45,7 +45,7 @@ The first look also showed two problems that shape everything that follows:
 
 ## 3. How OSM tags a stop
 
-OSM has no single "this is a stop" tag. Depending on who mapped it, a stop may carry `highway=bus_stop`, a `public_transport` tag, a `railway` tag, or a mix of them. To see what we are dealing with, `database/checks/explore_stop_types.sql` takes every point tagged `highway=bus_stop`, any `public_transport` value, or `railway` set to `station`, `halt` or `tram_stop`, and counts how often each combination of the three tags occurs. It found 27 combinations. The main ones fall into five groups:
+OSM has no single "this is a stop" tag. Depending on who mapped it, a stop may carry `highway=bus_stop`, a `public_transport` tag, a `railway` tag, or a mix of them. To see what we are dealing with, `database/checks/explore_berlin_stop_types.sql` takes every point tagged `highway=bus_stop`, any `public_transport` value, or `railway` set to `station`, `halt` or `tram_stop`, and counts how often each combination of the three tags occurs. It found 27 combinations. The main ones fall into five groups:
 
 | Group | Main combinations (number of points) |
 |---|---|
@@ -89,7 +89,7 @@ Finally, the script converts every point from EPSG:4326 to EPSG:25833 (ETRS89 / 
 
 ## 6. Two surprises: ferries and tourist stops
 
-The first version of the script had no ferry rule. It produced 10,495 stops, 75 of them with the mode `unknown`. Grouping those 75 by their tags (`database/checks/explore_unknown_stops_grouped.sql`) showed where they came from:
+The first version of the script had no ferry rule. It produced 10,495 stops, 75 of them with the mode `unknown`. Grouping those 75 by their tags (`database/checks/explore_berlin_unknown_stops_grouped.sql`) showed where they came from:
 
 | What they were | Stops |
 |---|---|
