@@ -1,7 +1,8 @@
 -- Builds the schema api: the views that the backend reads. Each view combines Berlin and Amsterdam
 -- with a city column, and gives all geometry in EPSG:4326 (longitude and latitude), which web maps expect.
 -- The backend filters these views with ordinary WHERE conditions, for example on city, room type or price.
--- Run after database/analyse_price_by_distance.sql and database/analyse_neighbourhood_stats.sql.
+-- Run after database/preprocess_city_boundaries.sql, database/analyse_price_by_distance.sql
+-- and database/analyse_neighbourhood_stats.sql.
 
 SET client_encoding TO 'UTF8';
 
@@ -59,15 +60,14 @@ WHERE s.city = 'amsterdam' AND s.neighbourhood = n.neighbourhood;
 
 -- City boundaries ------------------------------------------------------
 
--- The raw OSM tables already use EPSG:4326, so no conversion is needed.
+-- City boundaries ------------------------------------------------------
+
 CREATE VIEW api.city_boundaries AS
-SELECT 'berlin' AS city, geom
-FROM osm_berlin.multipolygons
-WHERE osm_id = '62422'
+SELECT 'berlin' AS city, name, area_km2, ST_Transform(geom, 4326) AS geom
+FROM berlin.city_boundary
 UNION
-SELECT 'amsterdam', geom
-FROM osm_amsterdam.multipolygons
-WHERE osm_id = '47811';
+SELECT 'amsterdam', name, area_km2, ST_Transform(geom, 4326)
+FROM amsterdam.city_boundary;
 
 -- Price tables and distance bands --------------------------------------
 
