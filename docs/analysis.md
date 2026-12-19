@@ -7,7 +7,7 @@ This document describes how the database answers the research question: how Airb
 | Per-listing results | `berlin.listing_transit` and `amsterdam.listing_transit` |
 | Shared results | Schema `analysis`: two band tables and the views `price_by_distance_band`, `price_by_rail_distance_band` and `neighbourhood_stats` |
 | Views for the backend | Schema `api`, with all geometry in EPSG:4326 |
-| Scripts | `database/analyse_berlin_transit_access.sql`, `database/analyse_amsterdam_transit_access.sql`, `database/analyse_price_by_distance.sql`, `database/analyse_neighbourhood_stats.sql` and `database/create_api_views.sql`, each ending with its own checks |
+| Scripts | `database/analyse_berlin_transit_access.sql`, `database/analyse_amsterdam_transit_access.sql`, `database/analyse_price_by_distance.sql`, `database/analyse_neighbourhood_stats.sql`, `database/preprocess_city_boundaries.sql` and `database/create_api_views.sql`, each ending with its own checks |
 
 ## 1. Transit access for each listing
 
@@ -85,7 +85,7 @@ In the neighbourhoods with the most short-term rentals, Amsterdam has nearly twi
 | `api.listings` | Every listing with its attributes and its four transit measures, 12,376 in Berlin and 10,612 in Amsterdam |
 | `api.stops` | Every stop with its mode, 10,472 in Berlin and 2,907 in Amsterdam |
 | `api.neighbourhoods` | Every neighbourhood with its statistics and shape, 138 in Berlin and 22 in Amsterdam |
-| `api.city_boundaries` | The outline of each city |
+| `api.city_boundaries` | The outline and area of each city, from the tables `berlin.city_boundary` and `amsterdam.city_boundary` |
 | `api.price_by_distance_band` | The average prices by distance to the nearest stop |
 | `api.price_by_rail_distance_band` | The average prices by distance to the nearest rail stop |
 | `api.distance_bands`, `api.rail_distance_bands` | The limits of the bands, for a map legend |
@@ -104,12 +104,13 @@ Each dataset can therefore be shown on its own, and the views together answer th
 
 ### How to rerun
 
-The analysis needs all clean tables from the three preparation documents. Then run the five scripts in this order, in pgAdmin's Query Tool or with psql:
+The analysis needs all clean tables from the three preparation documents. Then run the six scripts in this order, in pgAdmin's Query Tool or with psql:
 
 1. `database/analyse_berlin_transit_access.sql`
 2. `database/analyse_amsterdam_transit_access.sql`
 3. `database/analyse_price_by_distance.sql`
 4. `database/analyse_neighbourhood_stats.sql`
-5. `database/create_api_views.sql`
+5. `database/preprocess_city_boundaries.sql`
+6. `database/create_api_views.sql`
 
-The two transit scripts run one nested query per listing and measure, so each takes a little while. The other three only create small tables and views. Each script prints its checks at the end.
+The two transit scripts run one nested query per listing and measure, so each takes a little while. The other four only create small tables and views. Each script prints its checks at the end.
